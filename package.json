@@ -1,0 +1,20 @@
+{
+  "name": "solana-jito-bundle",
+  "version": "1.0.0",
+  "description": "Create SPL token, Raydium CPMM pool, and buy token in one Jito bundle",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "run": "node index.js"
+  },
+  "dependencies": {
+    "@raydium-io/raydium-sdk-v2": "^0.2.32-alpha",
+    "@solana/spl-token": "^0.4.8",
+    "@solana/web3.js": "^1.95.3",
+    "@solsdk/jito-ts": "^4.2.2",
+    "bn.js": "^5.2.1",
+    "bs58": "^6.0.0",
+    "dotenv": "^16.3.1"
+  }
+}
