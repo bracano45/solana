@@ -46,9 +46,30 @@ const JITO_TIP_LAMPORTS = Math.max(1000, Math.floor(config.jitoTipLamports));
 const SLIPPAGE = config.slippage;
 
 function getKeypair() {
-  const secret = config.privateKeyBase58;
-  if (!secret) throw new Error('PRIVATE_KEY_BASE58 is required in .env');
-  return Keypair.fromSecretKey(bs58.decode(secret));
+  const raw = config.privateKeyBase58;
+  if (!raw) throw new Error('PRIVATE_KEY_BASE58 is required in .env');
+  const secret = typeof raw === 'string' ? raw.trim().replace(/^["']|["']$/g, '') : raw;
+
+  // Try JSON array format (e.g. from solana-keygen / id.json)
+  if (typeof secret === 'string' && secret.startsWith('[')) {
+    try {
+      const arr = JSON.parse(secret);
+      if (Array.isArray(arr)) return Keypair.fromSecretKey(Uint8Array.from(arr));
+    } catch (_) {}
+  }
+
+  // Base58 format
+  try {
+    return Keypair.fromSecretKey(bs58.decode(secret));
+  } catch (e) {
+    if (e?.message?.includes('base58') || e?.message?.includes('Non-base58')) {
+      throw new Error(
+        'PRIVATE_KEY_BASE58 must be base58 (no 0,O,I,l) or a JSON array [1,2,...]. ' +
+          'Remove spaces/newlines/quotes, or paste the key from id.json as a JSON array.'
+      );
+    }
+    throw e;
+  }
 }
 
 async function buildTx1CreateToken(connection, owner, mintKeypair, blockhash) {
@@ -205,33 +226,44 @@ function buildTx3Swap(
   return tx;
 }
 
+function log(msg) {
+  const line = typeof msg === 'string' ? msg : String(msg);
+  console.log(line);
+  process.stdout.write('', () => {}); // encourage flush on Windows cmd
+}
+
 async function main() {
+  process.stderr.write('Starting solana-jito-bundle (cwd: ' + process.cwd() + ')...\n');
+  log('Wallet: loading from .env');
+  if (!config.privateKeyBase58) {
+    throw new Error('PRIVATE_KEY_BASE58 is missing. Copy .env.example to .env and set it. Run from: solana-jito-bundle');
+  }
   const owner = getKeypair();
   const connection = new Connection(config.rpcUrl, 'confirmed');
 
-  console.log('Wallet:', owner.publicKey.toBase58());
-  console.log('Mint keypair: generating new...');
+  log('Wallet: ' + owner.publicKey.toBase58());
+  log('Mint keypair: generating new...');
   const mintKeypair = Keypair.generate();
-  console.log('Mint (new token):', mintKeypair.publicKey.toBase58());
+  log('Mint (new token): ' + mintKeypair.publicKey.toBase58());
 
   const { blockhash } = await connection.getLatestBlockhash('confirmed');
 
-  console.log('\n1. Building Tx1: create SPL token + mint...');
+  log('\n1. Building Tx1: create SPL token + mint...');
   const tx1 = await buildTx1CreateToken(connection, owner, mintKeypair, blockhash);
-  console.log('   Tx1 built');
+  log('   Tx1 built');
 
-  console.log('2. Building Tx2: Raydium CPMM createPool...');
+  log('2. Building Tx2: Raydium CPMM createPool...');
   const { transaction: tx2, extInfo, feeConfig } = await buildTx2CreatePool(
     connection,
     owner,
     mintKeypair,
     blockhash
   );
-  console.log('   Pool will be:', extInfo.address.poolId.toBase58());
+  log('   Pool will be: ' + extInfo.address.poolId.toBase58());
 
-  console.log('3. Building Tx3: swap SOL -> token (buy)...');
+  log('3. Building Tx3: swap SOL -> token (buy)...');
   const tx3 = buildTx3Swap(owner, extInfo, feeConfig, mintKeypair, blockhash);
-  console.log('   Tx3 built');
+  log('   Tx3 built');
 
   const searcherClient = searcher.searcherClient(config.jitoBlockEngineUrl, owner);
   const tipAccountsResult = await searcherClient.getTipAccounts();
@@ -239,7 +271,7 @@ async function main() {
     throw new Error('Failed to get Jito tip accounts: ' + JSON.stringify(tipAccountsResult));
   }
   const tipAccount = new PublicKey(tipAccountsResult.value[0]);
-  console.log('   Jito tip account:', tipAccount.toBase58());
+  log('   Jito tip account: ' + tipAccount.toBase58());
 
   const b = new bundle.Bundle([tx1, tx2, tx3], config.bundleTransactionLimit);
   const addTipResult = b.addTipTx(owner, JITO_TIP_LAMPORTS, tipAccount, blockhash);
@@ -247,23 +279,24 @@ async function main() {
     throw new Error('Failed to add tip tx: ' + addTipResult.message);
   }
 
-  console.log('\n4. Sending Jito bundle (4 txs: create token, create pool, buy, tip)...');
+  log('\n4. Sending Jito bundle (4 txs: create token, create pool, buy, tip)...');
   searcherClient.onBundleResult(
-    (result) => console.log('Bundle result:', result),
-    (e) => console.error('Bundle error:', e)
+    (result) => log('Bundle result: ' + JSON.stringify(result)),
+    (e) => process.stderr.write('Bundle error: ' + (e?.message || e) + '\n')
   );
   const sendResult = await searcherClient.sendBundle(addTipResult);
   if (!sendResult.ok) {
-    throw new Error('Failed to send bundle: ' + sendResult.error?.details ?? sendResult.error);
+    throw new Error('Failed to send bundle: ' + (sendResult.error?.details ?? sendResult.error));
   }
-  console.log('Bundle ID:', sendResult.value);
-  console.log('Explorer: https://explorer.jito.wtf/bundle/' + sendResult.value);
+  log('Bundle ID: ' + sendResult.value);
+  log('Explorer: https://explorer.jito.wtf/bundle/' + sendResult.value);
 
   // Let Jito gRPC client close cleanly before exit (avoids libuv assertion on Windows)
   setTimeout(() => process.exit(0), 3000);
 }
 
 main().catch((e) => {
+  process.stderr.write('Error: ' + (e?.message || e) + '\n');
   console.error(e);
   setTimeout(() => process.exit(1), 3000);
 });

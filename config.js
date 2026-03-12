@@ -7,8 +7,8 @@ export const config = {
   rpcUrl: process.env.RPC_URL || 'https://api.mainnet-beta.solana.com',
   /** Jito Block Engine URL (gRPC) */
   jitoBlockEngineUrl: process.env.JITO_BLOCK_ENGINE_URL || 'https://mainnet.block-engine.jito.wtf',
-  /** Wallet private key (base58) */
-  privateKeyBase58: process.env.PRIVATE_KEY_BASE58,
+  /** Wallet private key (base58 string, or JSON array like [1,2,3,...]) */
+  privateKeyBase58: process.env.PRIVATE_KEY_BASE58?.trim?.() ?? process.env.PRIVATE_KEY_BASE58,
   /** Token decimals (e.g. 9) */
   tokenDecimals: Number(process.env.TOKEN_DECIMALS || '9'),
   /** Initial mint supply in token units (e.g. 1e9 = 1 token with 9 decimals) */
